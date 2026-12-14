@@ -72,6 +72,7 @@ public abstract class WidgetPanel extends JPanel implements DataStore.Listener {
             }
         });
         expandButton.setShownWhen(this::expandButtonShown);
+        expandButton.setVisible(false); // takes no room until an expand action is set
         headerTools.add(expandButton);
         // Double-click on the title row: same as the expand button.
         java.awt.event.MouseAdapter headerClicks = new java.awt.event.MouseAdapter() {
@@ -109,11 +110,18 @@ public abstract class WidgetPanel extends JPanel implements DataStore.Listener {
     public void setExpandAction(Runnable action, boolean isExpandedCopy) {
         expandAction = action;
         expandedCopy = isExpandedCopy;
+        expandButton.setVisible(action != null);
         expandButton.setToolTipText(isExpandedCopy ? "Back to normal size (Esc)" : "Expand");
         if (isExpandedCopy) {
             expandButton.setKindCollapse();
         }
         expandButton.repaint();
+    }
+
+    /** Adds a button at the far right of the title row (used by the pop-out window). */
+    void addTrailingTool(JComponent c) {
+        headerTools.add(c);
+        headerTools.revalidate();
     }
 
     /** True while the board is in edit mode (expanding is off then). */

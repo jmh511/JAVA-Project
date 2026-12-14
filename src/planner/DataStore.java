@@ -26,7 +26,8 @@ import java.util.function.Supplier;
  *   LAYOUT|CALENDAR|0|0|3|3
  *   LAYOUT|MEMO|3|0|2|2|42             (the last field links a memo widget to its memo)
  *   MEMO|42|YELLOW|1795000000000|text  (id, color, last change in ms, escaped text)
- *   PIP|MEMO|42|1500|300|RIGHT|false   (widget in the pop-out window: type, ref, x, y, edge, pinned)
+ *   PIP|MEMO|42|1500|300|RIGHT|false|160|160|90
+ *        (pop-out window: type, ref, x, y, edge, pinned, width, height, opacity %)
  * Unknown or broken lines are skipped, so older files still load.
  */
 public class DataStore {
@@ -267,14 +268,26 @@ public class DataStore {
         /** LEFT, RIGHT or NONE: the screen edge the window is docked to. */
         public final String edge;
         public final boolean pinned;
+        /** Window size in pixels (0 = from the widget's cells) and opacity in percent. */
+        public final int width;
+        public final int height;
+        public final int opacity;
 
         public PipState(WidgetType type, long ref, int x, int y, String edge, boolean pinned) {
+            this(type, ref, x, y, edge, pinned, 0, 0, 100);
+        }
+
+        public PipState(WidgetType type, long ref, int x, int y, String edge, boolean pinned,
+                        int width, int height, int opacity) {
             this.type = type;
             this.ref = ref;
             this.x = x;
             this.y = y;
             this.edge = edge;
             this.pinned = pinned;
+            this.width = width;
+            this.height = height;
+            this.opacity = Math.max(30, Math.min(100, opacity));
         }
     }
 
@@ -583,8 +596,11 @@ public class DataStore {
             }
             case "PIP": {
                 String edge = f[5].equals("LEFT") || f[5].equals("RIGHT") ? f[5] : "NONE";
+                boolean sized = f.length > 9; // older files have no size and opacity
                 pip = new PipState(WidgetType.valueOf(f[1]), Long.parseLong(f[2]), Integer.parseInt(f[3]),
-                        Integer.parseInt(f[4]), edge, Boolean.parseBoolean(f[6]));
+                        Integer.parseInt(f[4]), edge, Boolean.parseBoolean(f[6]),
+                        sized ? Integer.parseInt(f[7]) : 0, sized ? Integer.parseInt(f[8]) : 0,
+                        sized ? Integer.parseInt(f[9]) : 100);
                 return 0;
             }
             default:
@@ -640,7 +656,7 @@ public class DataStore {
         }
         if (pip != null) {
             out.add("PIP|" + pip.type.name() + "|" + pip.ref + "|" + pip.x + "|" + pip.y + "|"
-                    + pip.edge + "|" + pip.pinned);
+                    + pip.edge + "|" + pip.pinned + "|" + pip.width + "|" + pip.height + "|" + pip.opacity);
         }
 
         try {

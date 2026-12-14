@@ -48,6 +48,29 @@ public final class Menus {
         return new MacItem(text, true);
     }
 
+    /** Item with a check mark on the right when selected. */
+    public static JMenuItem checkItem(String text, boolean selected) {
+        return new MacItem(text, false) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                if (!selected) {
+                    return;
+                }
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                boolean hot = getModel().isArmed() || getModel().isSelected();
+                g2.setColor(hot ? Color.WHITE : text());
+                g2.setStroke(new java.awt.BasicStroke(1.8f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+                int x = getWidth() - TEXT_PAD - 12;
+                int y = getHeight() / 2;
+                g2.drawLine(x, y, x + 4, y + 4);
+                g2.drawLine(x + 4, y + 4, x + 11, y - 4);
+                g2.dispose();
+            }
+        };
+    }
+
     /** Item with a round color swatch on the right; a ring marks the current choice. */
     public static JMenuItem colorItem(String text, Color swatch, boolean selected) {
         return new MacItem(text, false) {

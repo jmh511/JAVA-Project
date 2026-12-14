@@ -22,14 +22,12 @@ import java.awt.event.MouseEvent;
 
 import javax.swing.JComponent;
 import javax.swing.JFrame;
-import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
-import javax.swing.border.EmptyBorder;
 import javax.swing.text.JTextComponent;
 
 /**
@@ -63,7 +61,10 @@ public final class PipWindow extends JFrame {
     public static final boolean ANIMATE = true;
     public static final int FRAME_MS = 15;
     public static final int SLIDE_MS = 200;
-    private static final int HEADER_H = 24;
+    /** Opacity choices in the menu (percent); the mouse wheel over the title row goes in 5% steps. */
+    private static final int[] OPACITY_STEPS = {100, 90, 75, 60, 45};
+    /** Largest window size, in cells. */
+    private static final int MAX_RESIZE_CELLS = 5;
 
     private enum Edge { LEFT, RIGHT, NONE }
 
@@ -80,13 +81,15 @@ public final class PipWindow extends JFrame {
         Point at = null;
         String edge = "NONE";
         boolean pinned = false;
-        if (current != null) { // keep the place of the window that is replaced
+        int opacity = 100;
+        if (current != null) { // keep the place and look of the window that is replaced
             at = current.shownLocation();
             edge = current.edge.name();
             pinned = current.pin.isSelected();
+            opacity = current.opacityPercent;
         }
         close();
-        open(board, w.getType(), w.getRef(), cells.width, cells.height, at, edge, pinned);
+        open(board, w.getType(), w.getRef(), cells.width, cells.height, 0, 0, opacity, at, edge, pinned);
         current.persist();
     }
 
@@ -108,12 +111,12 @@ public final class PipWindow extends JFrame {
         }
         int cols = same != null ? same.getCols() : s.type.getDefaultCols();
         int rows = same != null ? same.getRows() : s.type.getDefaultRows();
-        open(board, s.type, s.ref, cols, rows, new Point(s.x, s.y), s.edge, s.pinned);
+        open(board, s.type, s.ref, cols, rows, s.width, s.height, s.opacity, new Point(s.x, s.y), s.edge, s.pinned);
     }
 
     private static void open(BoardPanel board, WidgetType type, long ref, int cols, int rows,
-                             Point at, String edge, boolean pinned) {
-        current = new PipWindow(board, type, ref, cols, rows);
+                             int width, int height, int opacity, Point at, String edge, boolean pinned) {
+        current = new PipWindow(board, type, ref, cols, rows, width, height, opacity);
         current.pin.setSelected(pinned);
         current.place(at, Edge.valueOf(edge));
         current.setVisible(true);
@@ -158,8 +161,11 @@ public final class PipWindow extends JFrame {
         String edge = old.edge.name();
         boolean pinned = old.pin.isSelected();
         boolean visible = old.isVisible();
+        int w = old.boxW;
+        int h = old.boxH;
+        int opacity = old.opacityPercent;
         close();
-        open(board, type, ref, cols, rows, at, edge, pinned);
+        open(board, type, ref, cols, rows, w, h, opacity, at, edge, pinned);
         if (!visible) {
             current.setVisible(false);
             current.poll.stop();
@@ -214,7 +220,7 @@ public final class PipWindow extends JFrame {
 
     private final BoardPanel board;
     private final WidgetPanel widget;
-    private final IconButton pin;
+    private IconButton pin; // not final: its own click action refers to it
     private final JPanel content;
     private final Handle handle = new Handle();
     private Edge edge = Edge.NONE;
@@ -239,7 +245,18 @@ public final class PipWindow extends JFrame {
         }
     };
 
-    private PipWindow(BoardPanel board, WidgetType type, long ref, int cols, int rows) {
+    /** Widget size in pixels (the window is this plus the handle when docked). */
+    private int boxW;
+    private int boxH;
+    private int opacityPercent;
+    private final JPanel holder;
+    private final Grip grip = new Grip();
+    /** True while the mouse pointer is over the window: the buttons and the grip show then. */
+    private boolean pointerInside;
+    private final IconButton closeButton;
+
+    private PipWindow(BoardPanel board, WidgetType type, long ref, int cols, int rows,
+                      int width, int height, int opacity) {
         super("Desktop Planner PIP"); // different title: the desktop code finds the board by its own title
         this.board = board;
         setUndecorated(true);
@@ -252,80 +269,61 @@ public final class PipWindow extends JFrame {
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         setResizable(false);
 
-        int c = Math.min(cols, MAX_CELLS);
-        int r = Math.min(rows, MAX_CELLS);
         widget = board.newWidget(type, ref);
         widget.setSolidText(board.getStore().isSolidText());
-        JPopupMenu menu = Menus.popup();
-        for (JMenuItem item : widget.createMenuItems()) {
-            menu.add(item);
-        }
-        if (menu.getComponentCount() > 0) {
-            menu.addSeparator();
-        }
-        JMenuItem closeItem = Menus.item("Close PIP");
-        closeItem.addActionListener(e -> {
+        int c = Math.min(cols, MAX_CELLS);
+        int r = Math.min(rows, MAX_CELLS);
+        boxW = width > 0 ? width : c * Theme.cellW() - 2 * Theme.GAP;
+        boxH = height > 0 ? height : r * Theme.cellH() - 2 * Theme.GAP;
+
+        // The window is just the widget card: pin and close sit in the widget's own title row,
+        // and the title row is the drag area.
+        pin = new IconButton(IconButton.Kind.PIN, "Pin: do not slide away", Theme.wMuted, () -> {
+            this.pin.setSelected(!this.pin.isSelected());
+            this.pin.setToolTipText(this.pin.isSelected() ? "Pinned: stays out" : "Pin: do not slide away");
+            persist();
+        });
+        closeButton = new IconButton(IconButton.Kind.CLOSE, "Close PIP", Theme.wMuted, () -> {
             close();
             board.getStore().setPip(null);
         });
-        menu.add(closeItem);
-        widget.setComponentPopupMenu(menu);
+        pin.setShownWhen(() -> pointerInside || pin.isSelected());
+        closeButton.setShownWhen(() -> pointerInside);
+        widget.addTrailingTool(pin);
+        widget.addTrailingTool(closeButton);
+        MouseAdapter drag = new DragHandler();
+        for (Component dragArea : new Component[]{widget.header, widget.titleLabel}) {
+            dragArea.addMouseListener(drag);
+            dragArea.addMouseMotionListener(drag);
+            dragArea.addMouseWheelListener(e -> setOpacityPercent(opacityPercent - 5 * e.getWheelRotation(), true));
+            ((JComponent) dragArea).setToolTipText("Drag to move. Scroll to change the opacity.");
+        }
+        widget.setComponentPopupMenu(createMenu());
 
-        JPanel cellsPanel = new JPanel(null);
-        cellsPanel.setOpaque(false);
-        cellsPanel.setPreferredSize(new Dimension(c * Theme.cellW(), r * Theme.cellH()));
-        cellsPanel.add(widget);
-        widget.setGrid(0, 0, c, r);
-
-        // Title row: drag area with the widget name, pin and close buttons.
-        JPanel header = new JPanel(new BorderLayout());
-        header.setOpaque(false);
-        header.setBorder(new EmptyBorder(3, 10, 0, 6));
-        header.setPreferredSize(new Dimension(10, HEADER_H));
-        JLabel title = Theme.label(type.getTitle(), Theme.SMALL, Theme.wMuted);
-        JPanel tools = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 2, 0));
-        tools.setOpaque(false);
-        pin = new IconButton(IconButton.Kind.PIN, "Pin: do not slide away", Theme.wMuted, () -> { });
-        pin.addMouseListener(new MouseAdapter() {
+        holder = new JPanel(null);
+        holder.setOpaque(false);
+        holder.add(widget);
+        holder.addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override
-            public void mouseClicked(MouseEvent e) {
-                pin.setSelected(!pin.isSelected());
-                pin.setToolTipText(pin.isSelected() ? "Pinned: stays out" : "Pin: do not slide away");
-                persist();
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                placeGrip();
             }
         });
-        IconButton closeButton = new IconButton(IconButton.Kind.CLOSE, "Close PIP", Theme.wMuted, () -> {
-            close();
-            board.getStore().setPip(null);
-        });
-        tools.add(pin);
-        tools.add(closeButton);
-        header.add(title, BorderLayout.CENTER);
-        header.add(tools, BorderLayout.EAST);
-        MouseAdapter drag = new DragHandler();
-        header.addMouseListener(drag);
-        header.addMouseMotionListener(drag);
-        title.addMouseListener(drag);
-        title.addMouseMotionListener(drag);
-        header.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
-
-        JPanel column = new JPanel(new BorderLayout());
-        column.setOpaque(false);
-        column.add(header, BorderLayout.NORTH);
-        column.add(cellsPanel, BorderLayout.CENTER);
 
         content = new JPanel(new BorderLayout()) {
             @Override
             protected void paintComponent(Graphics g) {
                 g.setColor(Theme.pipBackground());
                 g.fillRect(0, 0, getWidth(), getHeight());
-                g.setColor(Theme.style() == Theme.Style.LIGHT ? new Color(0, 0, 0, 40) : new Color(255, 255, 255, 40));
-                g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
             }
         };
         content.setOpaque(true);
-        content.add(column, BorderLayout.CENTER);
+        content.add(holder, BorderLayout.CENTER);
         setContentPane(content);
+        getLayeredPane().add(grip, javax.swing.JLayeredPane.PALETTE_LAYER);
+        applyBoxSize();
+
+        setOpacityPercent(opacity, false);
 
         poll = new Timer(POLL_MS, e -> checkPointer());
         java.awt.Toolkit.getDefaultToolkit().addAWTEventListener(inputWatcher,
@@ -342,6 +340,121 @@ public final class PipWindow extends JFrame {
     public void dispose() {
         java.awt.Toolkit.getDefaultToolkit().removeAWTEventListener(inputWatcher);
         super.dispose();
+    }
+
+    private JPopupMenu createMenu() {
+        JPopupMenu menu = Menus.popup();
+        menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                fillMenu(menu);
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
+            }
+        });
+        fillMenu(menu);
+        return menu;
+    }
+
+    /** Built each time it opens, so the current opacity is marked. */
+    private void fillMenu(JPopupMenu menu) {
+        menu.removeAll();
+        for (JMenuItem item : widget.createMenuItems()) {
+            menu.add(item);
+        }
+        if (menu.getComponentCount() > 0) {
+            menu.addSeparator();
+        }
+        for (int step : OPACITY_STEPS) {
+            JMenuItem item = Menus.checkItem("Opacity " + step + "%", step == opacityPercent);
+            item.addActionListener(e -> setOpacityPercent(step, true));
+            menu.add(item);
+        }
+        menu.addSeparator();
+        JMenuItem reset = Menus.item("Reset size");
+        reset.addActionListener(e -> {
+            int c = Math.min(MAX_CELLS, Math.max(widget.getType().getMinCols(), widget.getType().getDefaultCols()));
+            int r = Math.min(MAX_CELLS, Math.max(widget.getType().getMinRows(), widget.getType().getDefaultRows()));
+            setBoxSize(c * Theme.cellW() - 2 * Theme.GAP, r * Theme.cellH() - 2 * Theme.GAP);
+            persist();
+        });
+        menu.add(reset);
+        JMenuItem closeItem = Menus.item("Close PIP");
+        closeItem.addActionListener(e -> {
+            close();
+            board.getStore().setPip(null);
+        });
+        menu.add(closeItem);
+    }
+
+    /** 30..100 %. The whole window (widget and text) fades evenly. */
+    private void setOpacityPercent(int percent, boolean save) {
+        opacityPercent = Math.max(30, Math.min(100, percent));
+        boolean supported = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
+                .isWindowTranslucencySupported(java.awt.GraphicsDevice.WindowTranslucency.TRANSLUCENT);
+        if (supported) {
+            setOpacity(opacityPercent / 100f);
+        }
+        if (save) {
+            persist();
+        }
+    }
+
+    // ------------------------------------------------------------------ size
+
+    private int minW() {
+        return Math.max(90, widget.getType().getMinCols() * Theme.cellW() * 3 / 4);
+    }
+
+    private int minH() {
+        return Math.max(80, widget.getType().getMinRows() * Theme.cellH() * 3 / 4);
+    }
+
+    /** New widget size in pixels (any size, not only whole cells). The docked edge stays put. */
+    private void setBoxSize(int w, int h) {
+        boxW = clamp(w, minW(), MAX_RESIZE_CELLS * Theme.cellW());
+        boxH = clamp(h, minH(), MAX_RESIZE_CELLS * Theme.cellH());
+        applyBoxSize();
+        if (edge != Edge.NONE) {
+            setLocation(state == State.HIDDEN ? hiddenX() : shownX(), getY());
+        }
+    }
+
+    /**
+     * The widget chooses what to show from whole cells (e.g. checklist 1 / 3 / 7 days), so it gets
+     * the nearest cell count, but it is drawn at the exact pixel size.
+     */
+    private void applyBoxSize() {
+        WidgetType t = widget.getType();
+        int c = clamp(Math.round(boxW / (float) Theme.cellW()), t.getMinCols(), MAX_RESIZE_CELLS);
+        int r = clamp(Math.round(boxH / (float) Theme.cellH()), t.getMinRows(), MAX_RESIZE_CELLS);
+        if (c != widget.getCols() || r != widget.getRows()) {
+            widget.setGrid(0, 0, c, r);
+        }
+        widget.setBounds(0, 0, boxW, boxH);
+        widget.revalidate();
+        holder.setPreferredSize(new Dimension(boxW, boxH));
+        pack();
+        updateShape();
+        placeGrip();
+    }
+
+    /** Rounded corners like the widget card (the window itself stays fully opaque inside). */
+    private void updateShape() {
+        setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, getWidth(), getHeight(),
+                Theme.CARD_ARC, Theme.CARD_ARC));
+    }
+
+    private void placeGrip() {
+        boolean left = edge == Edge.RIGHT; // docked right: resize from the bottom-left corner
+        Point p = SwingUtilities.convertPoint(holder, left ? 0 : holder.getWidth(), holder.getHeight(), getLayeredPane());
+        grip.setBounds(left ? p.x + 6 : p.x - Grip.SIZE - 6, p.y - Grip.SIZE - 6, Grip.SIZE, Grip.SIZE);
     }
 
     /** The widget shown in this window. */
@@ -386,6 +499,8 @@ public final class PipWindow extends JFrame {
             content.add(handle, BorderLayout.WEST);
         }
         pack();
+        updateShape();
+        placeGrip();
     }
 
     private int shownX() {
@@ -406,14 +521,22 @@ public final class PipWindow extends JFrame {
     private void persist() {
         Point p = shownLocation();
         board.getStore().setPip(new DataStore.PipState(widget.getType(), widget.getRef(), p.x, p.y,
-                edge.name(), pin.isSelected()));
+                edge.name(), pin.isSelected(), boxW, boxH, opacityPercent));
     }
 
     // ------------------------------------------------------------------ sliding
 
     /** Every POLL_MS: slide out when the mouse is on the handle, hide after it has been away. */
     private void checkPointer() {
-        if (!isVisible() || dragging || edge == Edge.NONE) {
+        PointerInfo info = MouseInfo.getPointerInfo();
+        boolean over = isVisible() && info != null && getBounds().contains(info.getLocation());
+        if (over != pointerInside) { // buttons and grip appear only while the mouse is on the window
+            pointerInside = over;
+            pin.repaint();
+            closeButton.repaint();
+            grip.repaint();
+        }
+        if (!isVisible() || dragging || grip.resizing || edge == Edge.NONE) {
             return;
         }
         PointerInfo pi = MouseInfo.getPointerInfo();
@@ -547,6 +670,73 @@ public final class PipWindow extends JFrame {
             }
             outsideSince = -1;
             persist();
+        }
+    }
+
+    /** Corner grip: drag to resize the window freely; shown while the mouse is on the window. */
+    private final class Grip extends JComponent {
+        static final int SIZE = 14;
+        boolean resizing;
+        private Point press;
+        private Dimension start;
+
+        Grip() {
+            setCursor(Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR));
+            setToolTipText("Drag to resize");
+            MouseAdapter m = new MouseAdapter() {
+                @Override
+                public void mousePressed(MouseEvent e) {
+                    if (SwingUtilities.isLeftMouseButton(e)) {
+                        press = e.getLocationOnScreen();
+                        start = new Dimension(boxW, boxH);
+                        resizing = true;
+                        stopSlide();
+                    }
+                }
+
+                @Override
+                public void mouseDragged(MouseEvent e) {
+                    if (press == null) {
+                        return;
+                    }
+                    Point s = e.getLocationOnScreen();
+                    // Docked right: the window grows to the left, so dragging left makes it wider.
+                    int dx = edge == Edge.RIGHT ? press.x - s.x : s.x - press.x;
+                    setBoxSize(start.width + dx, start.height + (s.y - press.y));
+                }
+
+                @Override
+                public void mouseReleased(MouseEvent e) {
+                    if (press != null) {
+                        press = null;
+                        resizing = false;
+                        outsideSince = -1;
+                        persist();
+                    }
+                }
+            };
+            addMouseListener(m);
+            addMouseMotionListener(m);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            if (!pointerInside && !resizing) {
+                return;
+            }
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(Theme.withAlpha(Theme.wMuted, 200));
+            g2.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int s = SIZE - 2;
+            if (edge == Edge.RIGHT) { // mirrored: the grip sits at the bottom-left corner
+                g2.drawLine(2, 4, s - 2, s);
+                g2.drawLine(2, 9, s - 7, s);
+            } else {
+                g2.drawLine(s, 4, 4, s);
+                g2.drawLine(s, 9, 9, s);
+            }
+            g2.dispose();
         }
     }
 
