@@ -27,6 +27,7 @@ import javax.swing.border.EmptyBorder;
  *  - Desktop grid: match the board to this PC's desktop icon grid. Done only when the user
  *    presses the button (not on every start), e.g. after moving to another computer.
  *  - Widgets: opacity, and whether text stays 100% visible.
+ *  - Start with Windows (see AutoStart).
  */
 public class SettingsDialog extends JDialog {
 
@@ -57,6 +58,8 @@ public class SettingsDialog extends JDialog {
         content.add(gridSection());
         content.add(Box.createVerticalStrut(12));
         content.add(widgetSection());
+        content.add(Box.createVerticalStrut(12));
+        content.add(startSection());
 
         JButton close = new JButton("Close");
         close.addActionListener(e -> dispose());
@@ -238,6 +241,25 @@ public class SettingsDialog extends JDialog {
         add(p, value);
         add(p, slider);
         add(p, sharp);
+        return p;
+    }
+
+    private JPanel startSection() {
+        JPanel p = section("Startup");
+        JCheckBox auto = new JCheckBox("Start Desktop Planner when Windows starts", AutoStart.isEnabled());
+        auto.setEnabled(AutoStart.isSupported());
+        auto.addActionListener(e -> {
+            String problem = AutoStart.setEnabled(auto.isSelected());
+            if (problem != null) {
+                auto.setSelected(AutoStart.isEnabled());
+                JOptionPane.showMessageDialog(this, problem, "Startup", JOptionPane.WARNING_MESSAGE);
+            }
+        });
+        JLabel help = Theme.label("<html>Runs run.bat from this folder when you sign in.<br>"
+                + "If you move the program folder, turn this off and on again.</html>", Theme.SMALL, Theme.TEXT_MUTED);
+        add(p, auto);
+        add(p, Box.createVerticalStrut(3));
+        add(p, help);
         return p;
     }
 

@@ -28,7 +28,7 @@
   - 설정에서 **바탕화면 아이콘 격자에 맞추기** (칸 크기 = 아이콘 간격, 보드 = 바탕화면 전체)
 - **위젯 Dock**: 편집 모드에서 화면 아래에 macOS Dock 같은 막대가 나타남. 아이콘을 보드로 끌어 위젯 추가, 위젯을 Dock으로 끌어 제거
 - **스타일 3종**: Light / Dark / Liquid Glass (Settings에서 선택)
-- **설정**: 스타일, 위젯 투명도(30~100%), 글씨는 100% 유지 옵션, 바탕화면 격자 맞춤
+- **설정**: 스타일, 위젯 투명도(30~100%), 글씨는 100% 유지 옵션, 바탕화면 격자 맞춤, Windows 시작 시 자동 실행
 
 ## 사용법
 
@@ -52,7 +52,7 @@
 | 위젯 | `WidgetPanel`(공통 부모), `CalendarWidget`, `TimetableWidget`, `HighlightsWidget`, `ChecklistWidget`, `TodoWidget`, `FocusTimerWidget`(+`FocusTimer`), `SystemWidget`(+`SystemSampler`), `MemoWidget` |
 | 입력 창 | `EventDialog`, `TodoDialog`, `MemoEditDialog`, `DayDialog`, `TimetableSettingsDialog`, `SettingsDialog` |
 | 바탕화면 | `DesktopEmbedder`, `DesktopHost`, `win/Win32Desktop` |
-| 기타 | `Theme`, `IconButton`, `Menus`, `Times`, `DateField`, `FormDialog`, `WidthTrackingPanel`, `WidgetRepaintManager` |
+| 기타 | `AutoStart`, `Theme`, `IconButton`, `Menus`, `Times`, `DateField`, `FormDialog`, `WidthTrackingPanel`, `WidgetRepaintManager` |
 
 ## AI 활용
 
