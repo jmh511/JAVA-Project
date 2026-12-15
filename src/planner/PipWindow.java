@@ -40,8 +40,8 @@ import javax.swing.text.JTextComponent;
  * it back. It does not hide while typing in it, while its menu is open, or when pinned.
  *
  * The window has no owner (the board may be attached to the desktop layer, and an owned
- * window would be kept down with it) and is fully opaque (moving see-through windows
- * quickly can flicker on Windows).
+ * window would be kept down with it). Only the widget card is drawn; its opacity fades the
+ * card but not the text, like the widgets on the board.
  */
 public final class PipWindow extends JFrame {
 
@@ -249,6 +249,8 @@ public final class PipWindow extends JFrame {
     private int boxW;
     private int boxH;
     private int opacityPercent;
+    /** True when the window can have see-through pixels (normal on Windows). */
+    private boolean seeThrough;
     private final JPanel holder;
     private final Grip grip = new Grip();
     /** True while the mouse pointer is over the window: the buttons and the grip show then. */
@@ -270,7 +272,7 @@ public final class PipWindow extends JFrame {
         setResizable(false);
 
         widget = board.newWidget(type, ref);
-        widget.setSolidText(board.getStore().isSolidText());
+        widget.setSolidText(true); // opacity here fades only the card, never the text
         int c = Math.min(cols, MAX_CELLS);
         int r = Math.min(rows, MAX_CELLS);
         boxW = width > 0 ? width : c * Theme.cellW() - 2 * Theme.GAP;
@@ -310,14 +312,24 @@ public final class PipWindow extends JFrame {
             }
         });
 
+        // See-through window: only the widget card is drawn, so its own opacity can fade the
+        // background while the text stays solid. Without per-pixel translucency the window is
+        // opaque and the opacity falls back to fading the whole window.
+        seeThrough = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
+                .isWindowTranslucencySupported(java.awt.GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT);
+        if (seeThrough) {
+            setBackground(new Color(0, 0, 0, 0));
+        }
         content = new JPanel(new BorderLayout()) {
             @Override
             protected void paintComponent(Graphics g) {
-                g.setColor(Theme.pipBackground());
-                g.fillRect(0, 0, getWidth(), getHeight());
+                if (!seeThrough) {
+                    g.setColor(Theme.pipBackground());
+                    g.fillRect(0, 0, getWidth(), getHeight());
+                }
             }
         };
-        content.setOpaque(true);
+        content.setOpaque(!seeThrough);
         content.add(holder, BorderLayout.CENTER);
         setContentPane(content);
         getLayeredPane().add(grip, javax.swing.JLayeredPane.PALETTE_LAYER);
@@ -396,9 +408,11 @@ public final class PipWindow extends JFrame {
     /** 30..100 %. The whole window (widget and text) fades evenly. */
     private void setOpacityPercent(int percent, boolean save) {
         opacityPercent = Math.max(30, Math.min(100, percent));
-        boolean supported = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
-                .isWindowTranslucencySupported(java.awt.GraphicsDevice.WindowTranslucency.TRANSLUCENT);
-        if (supported) {
+        if (seeThrough) {
+            widget.setOpacity(opacityPercent / 100f); // card fades, text stays (solid text is on)
+            repaint();
+        } else if (GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
+                .isWindowTranslucencySupported(java.awt.GraphicsDevice.WindowTranslucency.TRANSLUCENT)) {
             setOpacity(opacityPercent / 100f);
         }
         if (save) {
@@ -445,8 +459,11 @@ public final class PipWindow extends JFrame {
         placeGrip();
     }
 
-    /** Rounded corners like the widget card (the window itself stays fully opaque inside). */
+    /** Rounded corners like the widget card (only needed when the window cannot be see-through). */
     private void updateShape() {
+        if (seeThrough) {
+            return; // the card's rounded corners are already see-through (and click-through)
+        }
         setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, getWidth(), getHeight(),
                 Theme.CARD_ARC, Theme.CARD_ARC));
     }
